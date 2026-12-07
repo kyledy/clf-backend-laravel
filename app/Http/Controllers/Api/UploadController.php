@@ -3,10 +3,11 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Services\UploadService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\File;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 
 class UploadController extends Controller
 {
@@ -16,19 +17,29 @@ class UploadController extends Controller
     // Max number of chunks per file. Caps at ~225 MB
     private const MAX_CHUNKS = 150;
 
-    private const ALLOWED_TYPES = [
-    'image/jpeg' => 'jpg',
-    'image/png'  => 'png',
-    'image/webp' => 'webp',
-    'image/gif'  => 'gif',
+    private const ALLOWED_MIME_TYPES = [
+        'image/jpeg',
+        'image/png',
+        'image/webp',
+        'image/gif',
     ];
 
-    // Receive a chunk of a file. When last arrives, join and return its path
-    public function chunk(Request $request) {
+    // Temporary storage for images not assigned to a gallery yet.
+    private const PENDING_FOLDER = 'pending';
+
+    public function __construct(private UploadService $uploads)
+    {
+    }
+
+    // Receive a single chunk of an upload. Returns progress until final chunk arrives, at which
+    // point the chunks are reassembled and the public path is returned.
+    public function chunk(Request $request): JsonResponse
+    {
         $data = $request->validate([
             'upload_id' => ['required', 'uuid'],
             'index'     => ['required', 'integer', 'min:0'],
             'total'     => ['required', 'integer', 'min:1', 'max:' . self::MAX_CHUNKS],
+            'filename'  => ['required', 'string', 'max:255'],
             'file'      => ['required', 'array', 'size:1'],
             'file.0'    => ['required', 'file', 'max:' . self::MAX_CHUNK_KB],
         ]);
@@ -37,6 +48,7 @@ class UploadController extends Controller
             return response()->json(['message' => 'Invalid chunk index.'], 422);
         }
 
+        // Store the chunk under a directory unique to this upload.
         $dir = 'chunks/' . $data['upload_id'];
         $request->file('file')[0]->storeAs($dir, (string) $data['index'], 'local');
 
@@ -49,14 +61,14 @@ class UploadController extends Controller
             ]);
         }
 
-        return $this->assemble($dir, $data['total']);
+        return $this->assemble($dir, (int) $data['total'], $data['filename']);
     }
 
-    private function assemble(string $dir, int $total)
+    // Reassemble the chunks into a single file
+    private function assemble(string $dir, int $total, string $filename): JsonResponse
     {
         $disk = Storage::disk('local');
 
-        // Verify that all chunks are present 
         for ($i = 0; $i < $total; $i++) {
             if (! $disk->exists("{$dir}/{$i}")) {
                 return response()->json(['message' => "Missing chunk {$i}."], 422);
@@ -77,16 +89,14 @@ class UploadController extends Controller
 
         $mime = mime_content_type($assembled);
 
-        if (!isset(self::ALLOWED_TYPES[$mime])) {
+        if (!in_array($mime, self::ALLOWED_MIME_TYPES, true)) {
             unlink($assembled);
             return response()->json(['message' => 'The file must be an image.'], 422);
         }
 
-        // TODO: run image compression
-
-        $name = Str::uuid() . '.' . self::ALLOWED_TYPES[$mime];
-        $path = Storage::disk('public')->putFileAs('gallery-temp', new File($assembled), $name);
-        unlink($assembled);
+        // Wrap the assembled file so it can be handed to UploadService
+        $file = new UploadedFile($assembled, $filename, $mime, null, true);
+        $path = $this->uploads->store($file, self::PENDING_FOLDER);
 
         return response()->json(['path' => $path]);
     }
