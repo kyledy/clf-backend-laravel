@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\ContactController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\GalleryController;
 use App\Http\Controllers\Api\NewsController;
+use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\VideoController;
 
 Route::prefix('admin')->group(function () {
@@ -42,7 +43,7 @@ Route::prefix('news')->group(function () {
 });
 
 Route::prefix('gallery')->group(function () {
-    Route::post('/', [GalleryController::class, 'store'])->middleware('multipart');
+    Route::post('uploads/chunk', [UploadController::class, 'chunk'])->middleware('multipart');    Route::post('/', [GalleryController::class, 'store'])->middleware('multipart');
     Route::get('list-by-year', [GalleryController::class, 'listByYear']);
     Route::delete('{id}', [GalleryController::class, 'destroy']);
     Route::get('{id}', [GalleryController::class, 'show']);
