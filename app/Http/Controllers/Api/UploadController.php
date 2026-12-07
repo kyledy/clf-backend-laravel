@@ -24,9 +24,6 @@ class UploadController extends Controller
         'image/gif',
     ];
 
-    // Temporary storage for images not assigned to a gallery yet.
-    private const PENDING_FOLDER = 'pending';
-
     public function __construct(private UploadService $uploads)
     {
     }
@@ -89,14 +86,14 @@ class UploadController extends Controller
 
         $mime = mime_content_type($assembled);
 
-        if (!in_array($mime, self::ALLOWED_MIME_TYPES, true)) {
+        if (! in_array($mime, self::ALLOWED_MIME_TYPES, true)) {
             unlink($assembled);
             return response()->json(['message' => 'The file must be an image.'], 422);
         }
 
         // Wrap the assembled file so it can be handed to UploadService
         $file = new UploadedFile($assembled, $filename, $mime, null, true);
-        $path = $this->uploads->store($file, self::PENDING_FOLDER);
+        $path = $this->uploads->store($file, UploadService::PENDING_FOLDER);
 
         return response()->json(['path' => $path]);
     }

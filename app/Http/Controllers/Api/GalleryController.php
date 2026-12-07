@@ -107,9 +107,12 @@ class GalleryController extends Controller
 
             // The id is chosen up front so the images go straight into the gallery's folder.
             $id = ObjectId::generate();
-            $catalogThumbnail = $thumbnail ? $this->storeThumbnail($thumbnail, $id) : $this->thumbnailUrl($body);
-            $sources = $this->inPartOrder($request, $photoUrls ?: [], $this->storePhotos($photos, $id));
-
+            $catalogThumbnail = $thumbnail
+                ? $this->storeThumbnail($thumbnail, $id)
+                : $this->uploads->claimPending($this->thumbnailUrl($body), self::folder($id).'/thumbnail');
+            // Images uploaded in chunks are moved from the pending folder into this gallery's folder.
+            $photoUrls = $this->claimPendingPhotos($photoUrls ?: [], $id);
+            $sources = $this->inPartOrder($request, $photoUrls, $this->storePhotos($photos, $id));
             $attributes = Gallery::schema()->forCreate($fields + ['catalogThumbnail' => $catalogThumbnail]);
 
             $gallery = DB::transaction(function () use ($id, $attributes, $sources) {
@@ -162,6 +165,19 @@ class GalleryController extends Controller
 
             if (! $gallery) {
                 return $this->notFound();
+            }
+
+            // Images uploaded in chunks are moved from the pending folder into this gallery's folder.
+            $thumbnailUrl = $this->thumbnailUrl($body);
+            if (! $thumbnail && $thumbnailUrl !== '') {
+                $claimed = $this->uploads->claimPending($thumbnailUrl, self::folder($key).'/thumbnail');
+                if ($claimed !== $thumbnailUrl) {
+                    $changes = Gallery::schema()->forUpdate(['catalogThumbnail' => $claimed], false) + $changes;
+                }
+            }
+            
+            if ($photoUrls !== null) {
+                $photoUrls = $this->claimPendingPhotos($photoUrls, $key);
             }
 
             if ($thumbnail) {
@@ -247,6 +263,18 @@ class GalleryController extends Controller
     private function storeThumbnail(UploadedFile $file, string $galleryId): string
     {
         return $this->uploads->store($file, self::folder($galleryId).'/thumbnail');
+    }
+
+    /*
+    Move any pending photos into the gallery's folder, returning their new public paths.
+    */
+    private function claimPendingPhotos(array $urls, string $galleryId): array
+    {
+        $claimed = [];
+
+        return array_map(function (string $url) use (&$claimed, $galleryId) {
+            return $claimed[$url] ??= $this->uploads->claimPending($url, self::folder($galleryId));
+        }, $urls);
     }
 
     private function storePhotos(array $files, string $galleryId): array

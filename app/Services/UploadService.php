@@ -13,6 +13,11 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
  */
 class UploadService
 {
+    /*
+    Holds images that have been uploaded but not yet assigned to a gallery.
+    */
+    public const PENDING_FOLDER = 'pending';
+
     /**
      * @var string
      */
@@ -62,6 +67,41 @@ class UploadService
         Log::info('Image uploaded successfully: '.$url);
 
         return $url;
+    }
+
+    /*
+    Move an image from the pending folder to a gallery folder. Returns the new public path.
+    */
+    public function claimPending(string $url, string $folder): string
+    {
+        $prefix = $this->urlPrefix.'/'.self::PENDING_FOLDER.'/';
+
+        if (strpos($url, $prefix) !== 0) {
+            return $url;
+        }
+
+        $name = substr($url, strlen($prefix));
+        if ($name === '' || $name !== basename($name)) {
+            throw new \InvalidArgumentException('Invalid pending upload: '.$url);
+        }
+
+        $source = $this->directory.'/'.self::PENDING_FOLDER.'/'.$name;
+        if (! is_file($source)) {
+            throw new \InvalidArgumentException('Pending upload not found: '.$url);
+        }
+
+        $folder = trim(str_replace('\\', '/', $folder), '/');
+        $directory = $this->directory.'/'.$folder;
+
+        if (! is_dir($directory)) {
+            mkdir($directory, 0755, true);
+        }
+
+        if (! rename($source, $directory.'/'.$name)) {
+            throw new \RuntimeException('Could not move pending upload: '.$url);
+        }
+
+        return $this->urlPrefix.'/'.$folder.'/'.$name;
     }
 
     /**
